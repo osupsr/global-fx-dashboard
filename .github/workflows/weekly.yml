@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
   pages: write
   id-token: write
 
@@ -47,6 +48,14 @@ jobs:
             git push origin main
           fi
 
+      - name: Verify dashboard files
+        run: |
+          ls -lh docs/
+          test -s docs/index.html
+          test -s docs/latest.json
+          test -s docs/history.json
+          test -s docs/prices.json
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
@@ -55,11 +64,24 @@ jobs:
         with:
           name: github-pages
           path: docs
+          retention-days: 7
 
-      - name: Deploy GitHub Pages
-        uses: actions/deploy-pages@v4
-        id: deployment
+  deploy:
+    needs: update
+    runs-on: ubuntu-latest
+
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
 
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy GitHub Pages
+        uses: actions/deploy-pages@v4
+        id: deployment
+        with:
+          artifact_name: github-pages
