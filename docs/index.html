@@ -1,2 +1,322 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>주간 환율 전망</title><style>body{font:16px system-ui;background:#f1f5f9;color:#172536;max-width:1050px;margin:auto;padding:20px}section{background:white;padding:20px;border-radius:12px;margin:16px 0;overflow:auto}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:9px;border-bottom:1px solid #ddd}small{color:#526477}button,select{padding:8px}svg{width:100%;height:auto}a{color:#17618a}</style><h1>글로벌 환율 및 외화자산 관리</h1><p id="status">데이터 확인 중…</p><section><label>통화 <select id="currency"><option>USD</option><option>JPY</option><option>GBP</option></select></label> <label>기간 <select id="period"><option value="22">1개월</option><option value="66">3개월</option><option value="260">1년</option><option value="780">3년</option><option value="1300">5년</option></select></label><div id="main"></div></section><section><h2>정책·기관 전망 확인</h2><p>자동 수집 미구현. 아래 공식 자료를 확인하여 별도 검토하세요.</p><a href="https://www.federalreserve.gov/monetarypolicy.htm">Fed</a> · <a href="https://www.bok.or.kr/">한국은행</a> · <a href="https://www.boj.or.jp/en/">BOJ</a> · <a href="https://www.bankofengland.co.uk/">BOE</a> · <a href="https://www.mufgresearch.com/">MUFG</a></section><section><h2>판단 이력</h2><div id="history"></div></section><script>
-const f=x=>Number(x).toLocaleString('ko-KR',{maximumFractionDigits:2});const table=(headers,rows)=>'<table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>';async function init(){try{let [d,h,p]=await Promise.all(['latest','history','prices'].map(async n=>{let r=await fetch(n+'.json',{cache:'no-store'});if(!r.ok)throw Error('missing');return r.json()}));const currency=document.getElementById("currency"),period=document.getElementById("period"),main=document.getElementById("main"),history=document.getElementById("history");const statusEl=document.getElementById('status');statusEl.textContent='ECB 기준일 '+d.date+' | 갱신 '+d.updated+(Date.now()-Date.parse(d.date)>8*864e5?' | 오래된 자료: 판단 보류':'')+' | JPY는 100엔 단위';function render(){let c=currency.value,a=d.currencies[c],v=p.slice(-Number(period.value)).map(x=>x[c]),lo=Math.min(...v),hi=Math.max(...v),pts=v.map((x,i)=>`${10+i*780/Math.max(1,v.length-1)},${190-170*(x-lo)/(hi-lo||1)}`).join(' ');main.innerHTML='<h2>'+c+' '+f(a.rate)+'원 · '+a.signal+'</h2><p>5거래일 '+f(a.week)+'% / 21거래일 '+f(a.month)+'%</p><svg viewBox="0 0 800 210" role="img" aria-label="환율 추세"><polyline points="'+pts+'" fill="none" stroke="#17618a" stroke-width="2"/></svg><small>최저 '+f(lo)+' / 최고 '+f(hi)+'원</small><h3>기술지표</h3>'+table(['항목','값'],[...Object.entries(a.ma).map(([n,x])=>[n+'일 SMA',f(x)]),['RSI(14)',f(a.rsi)],['20일 저점/고점',f(a.support)+' / '+f(a.resistance)]])+'<h3>역사적 위치</h3>'+table(['기간','최저','최고','백분위'],Object.entries(a.history).map(([n,x])=>[n+'년',f(x.min),f(x.max),f(x.percentile)+'%']))+'<h3>조건부 전망</h3><p>무추세 변동성 시나리오이며 기관 전망이나 확률 보장이 아닙니다.</p>'+table(['기간','하단','상단','방향'],Object.entries(a.forecast).map(([n,x])=>[n,f(x.low),f(x.high),x.direction]))+'<h3>참고 매매 구간</h3><p>현재가 대비 고정 비율 예시. 자동 주문 아님. 매주 재산정되므로 기존 거래 기준은 별도 고정 필요.</p>'+table(['단계','하단','상단','비중'],a.bands.map(x=>[x.side+' '+x.step,f(x.low),f(x.high),x.weight+'%']))+'<p><a href="'+d.source+'">ECB 원자료</a></p>';history.innerHTML=table(['기준일','환율','판단','1차 매수'],h.slice().reverse().map(x=>{let b=x.currencies[c];return [x.date,f(b.rate),b.signal,f(b.bands[0].low)+' ~ '+f(b.bands[0].high)]}))}currency.onchange=period.onchange=render;render()}catch(e){document.getElementById('status').textContent='데이터 없음 또는 조회 실패. GitHub Actions 최초 실행 및 오류 확인 필요.'}}init();</script></html>
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="ECB 기준 USD, JPY, GBP 교차환율과 주간 분석">
+<title>글로벌 환율 대시보드 V1.1</title>
+<style>
+:root{color-scheme:light;--ink:#102834;--muted:#526671;--line:#dce5e7;--paper:#fff;--accent:#096b63;--wash:#edf7f4}
+*{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+.wrap{width:min(1100px,calc(100% - 36px));margin:auto}header{background:#102f3a;color:#fff;padding:30px 0 40px}h1,h2,h3,p{margin:0 0 .65em}h1{font-size:clamp(1.6rem,4vw,2.4rem);margin:0 0 .2em}h2{font-size:1.25rem}h3{font-size:1rem}header p{color:#d4e3e6;margin:0}
+main{padding:20px 0 40px}.status{color:var(--muted);margin-bottom:14px}.warning{background:#fff0d7;color:#673e00;padding:10px 12px;border-radius:8px;margin:12px 0}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}.card{display:flex;flex-direction:column;gap:4px;align-items:start;min-width:0;padding:14px 16px;text-align:left;background:var(--paper);border:1px solid var(--line);border-radius:12px;color:inherit}.card[aria-pressed=true]{border-color:var(--accent);background:var(--wash)}.card strong{font-size:clamp(1rem,3vw,1.65rem);font-variant-numeric:tabular-nums}.card small{font-size:.78rem}.rise{color:#9c3629}.fall{color:#1a5687}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:clamp(12px,3vw,24px);margin:14px 0;min-width:0}.panel p,small{color:var(--muted)}
+.split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.split .panel{margin:0}.heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+button,select{font:inherit;cursor:pointer}select,.pin button{border:1px solid #8eaaae;border-radius:7px;padding:5px 10px;background:#fff;color:var(--ink)}:focus-visible{outline:3px solid #008e83;outline-offset:2px}
+[hidden]{display:none!important}canvas{display:block;width:100%;height:260px;cursor:crosshair}#point{display:block;margin:6px 0;font-variant-numeric:tabular-nums}input[type=range]{width:100%;accent-color:var(--accent)}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:.9rem;font-variant-numeric:tabular-nums}td,th{border-bottom:1px solid var(--line);padding:8px;text-align:left;white-space:nowrap}th{color:var(--muted)}
+.pin{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.fixed{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}summary{cursor:pointer;margin:10px 0}a{color:var(--accent)}footer{color:var(--muted);font-size:.9rem}output{color:var(--ink)}
+@media(max-width:640px){.split{grid-template-columns:1fr}.cards{gap:5px}.card{padding:9px 6px}.card small{font-size:.69rem}.wrap{width:calc(100% - 22px)}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>글로벌 환율 대시보드</h1><p>ECB 기준환율 · 주간 분석 · V1.1</p></div></header>
+<main class="wrap">
+<p id="status" class="status" role="status">데이터 확인 중…</p>
+<div id="warnings"></div>
+<nav id="cards" class="cards" aria-label="분석 통화 선택"></nav>
+<div id="dashboard" hidden>
+<section class="panel" aria-labelledby="chart-title">
+<div class="heading"><h2 id="chart-title">환율 추세</h2>
+<label>기간 <select id="period"><option value="1">1개월</option><option value="3">3개월</option><option value="6" selected>6개월</option><option value="12">1년</option><option value="36">3년</option><option value="60">5년</option></select></label></div>
+<p id="chart-message" hidden></p>
+<canvas id="chart" role="img" aria-label="날짜와 원화 환율의 시계열"></canvas>
+<output id="point" for="inspection"></output>
+<input id="inspection" type="range" min="0" max="0" aria-label="차트 날짜 상세 조회">
+</section>
+<div class="split">
+<section class="panel"><h2>이번 주 판단과 근거</h2><div id="decision"></div></section>
+<section class="panel"><h2>지난주 대비</h2><div id="compare"></div></section>
+</div>
+<section class="panel"><h2>매매 구간</h2><div id="strategy"></div></section>
+<div class="split">
+<section class="panel"><h2>기술지표와 역사적 위치</h2><div id="metrics"></div></section>
+<section class="panel"><h2>기간별 변동성 시나리오</h2><p>최근 252거래일 수익률로 계산한 무추세 범위입니다. 기간이 길수록 불확실성이 큽니다.</p><div id="scenarios"></div></section>
+</div>
+<section class="panel"><h2>공개된 주간 판단 이력</h2><div id="history"></div></section>
+</div>
+<footer><p>원화 교차환율은 ECB 유로 기준 일별 고시값으로 계산합니다. 엔은 100엔 기준입니다.</p>
+<p><a href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html">ECB 기준환율</a> · <a href="https://www.federalreserve.gov/monetarypolicy.htm">Fed</a> · <a href="https://www.bok.or.kr/">한국은행</a> · <a href="https://www.boj.or.jp/en/">BOJ</a> · <a href="https://www.bankofengland.co.uk/">BOE</a> · <a href="https://www.mufgresearch.com/">MUFG</a> · <a href="https://github.com/osupsr/global-fx-dashboard/actions/workflows/weekly.yml">갱신 실행 기록</a></p></footer>
+</main>
+<script>
+"use strict";
+const id = name => document.getElementById(name);
+const units = {USD:"달러", JPY:"엔 (100엔)", GBP:"파운드"};
+const codes = Object.keys(units);
+const pretty = new Intl.NumberFormat("ko-KR", {minimumFractionDigits:2,maximumFractionDigits:2});
+const fmt = value => Number.isFinite(value) ? pretty.format(value) : "—";
+const signed = value => (value > 0 ? "+" : "") + fmt(value);
+const kst = new Intl.DateTimeFormat("ko-KR", {timeZone:"Asia/Seoul",dateStyle:"medium",timeStyle:"medium",hour12:false});
+const day = 86400000;
+const escape = value => String(value).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[ch]);
+const table = (head, rows) => '<div class="scroll" tabindex="0"><table><thead><tr>' +
+  head.map(value => '<th scope="col">'+escape(value)+'</th>').join("") + "</tr></thead><tbody>" +
+  rows.map(row => "<tr>"+row.map(value => "<td>"+escape(value)+"</td>").join("")+"</tr>").join("") +
+  "</tbody></table></div>";
+const bandName = band => band.side+" "+band.step+"차";
+const bandRange = band => band ? fmt(band.low)+" ~ "+fmt(band.high) : "—";
+const firstBand = (entry, side) => entry.bands.find(band => band.side === side && band.step === 1);
+const pinKey = code => "fx-dashboard-fixed-"+code;
+let current = "USD", latest, history, prices, stale, chartData = [], chartGeometry;
+
+async function load(name) {
+  const response = await fetch(name+".json", {cache:"no-store"});
+  if (!response.ok) throw new Error(name+" HTTP "+response.status);
+  return response.json();
+}
+function warning(message) {
+  const paragraph = document.createElement("p");
+  paragraph.className = "warning";
+  paragraph.textContent = message;
+  id("warnings").append(paragraph);
+}
+function weekStart(value) {
+  const date = new Date(value);
+  date.setUTCDate(date.getUTCDate() - (date.getUTCDay()+6)%7);
+  return date;
+}
+function delayed(updated, now) {
+  const korea = new Date(now + 9*3600000);
+  const dateOnly = korea.toISOString().slice(0,10);
+  let monday = weekStart(dateOnly).getTime();
+  if (now < monday + (6*60+7)*60000) monday -= 7*day;
+  const scheduled = monday + 7*60000; // 09:07 KST is 00:07 UTC.
+  return Date.parse(updated) < scheduled;
+}
+function validEntry(entry) {
+  return Boolean(entry && /^\d{4}-\d{2}-\d{2}$/.test(entry.date) && codes.every(code => {
+    const data = entry.currencies?.[code];
+    return Number.isFinite(data?.rate) && data.rate > 0 && Array.isArray(data.bands);
+  }));
+}
+function validPrices(series) {
+  return Array.isArray(series) && series.length && series.at(-1).date === latest.date &&
+    codes.every(code => series.at(-1)[code] === latest.currencies[code].rate) &&
+    series.every((row,i) => /^\d{4}-\d{2}-\d{2}$/.test(row.date) &&
+      (!i || row.date > series[i-1].date) && codes.every(code => Number.isFinite(row[code]) && row[code] > 0));
+}
+
+function renderCards() {
+  id("cards").innerHTML = codes.map(code => {
+    const data = latest.currencies[code];
+    const cls = data.week > 0 ? "rise" : data.week < 0 ? "fall" : "";
+    return '<button class="card" data-code="'+code+'" aria-pressed="'+(code === current)+'"><span>'+
+      code+' / KRW</span><strong>'+fmt(data.rate)+'원</strong><small>'+units[code]+'</small><small class="'+
+      cls+'">5거래일 '+signed(data.week)+'%</small></button>';
+  }).join("");
+  for (const button of id("cards").querySelectorAll("button")) button.onclick = () => {
+    current = button.dataset.code;
+    render();
+    id("cards").querySelector('[data-code="'+current+'"]').focus({preventScroll:true});
+  };
+}
+function renderDecision(data) {
+  const q = data.history["1"].percentile;
+  const gap = data.rate-data.ma["20"];
+  const buy = q <= 20 && gap >= 0;
+  const sell = q >= 80 && gap < 0;
+  id("decision").innerHTML = "<h3>"+escape(stale ? "판단 보류 · 갱신 지연" : data.signal)+"</h3>"+
+    (stale ? "<p>마지막 공개 판단은 "+escape(data.signal)+"입니다.</p>" : "")+
+    "<p>1년 백분위 "+fmt(q)+"% · 현재 환율 "+fmt(data.rate)+"원 · 20일 평균 "+fmt(data.ma["20"])+"원 ("+signed(gap)+"원)</p>"+
+    table(["검토 조건","백분위","20일 평균 대비","충족"],
+      [["분할매수","20% 이하","평균 이상",buy ? "충족" : "미충족"],
+       ["분할매도","80% 이상","평균 미만",sell ? "충족" : "미충족"]])+
+    "<p><small>21거래일 변동 "+signed(data.month)+"% · RSI와 변동성은 참고 지표입니다.</small></p>";
+}
+function renderComparison(data) {
+  const previous = latest.previous_week;
+  if (!previous?.currencies?.[current]) {
+    id("compare").textContent = "지난주 비교 자료가 없습니다.";
+    return;
+  }
+  const old = previous.currencies[current];
+  const kind = previous.kind === "published" ? "공개 기록" : "ECB 과거 데이터로 재산정";
+  const rows = data.bands.map(band => {
+    const oldBand = old.bands.find(item => item.side === band.side && item.step === band.step);
+    return [bandName(band),bandRange(oldBand),bandRange(band),oldBand ?
+      signed(band.low-oldBand.low)+" / "+signed(band.high-oldBand.high) : "—"];
+  });
+  id("compare").innerHTML = "<p>"+escape(previous.date)+" · "+kind+"</p><h3>"+signed(data.rate-old.rate)+
+    "원 ("+signed(100*(data.rate/old.rate-1))+"%)</h3><p>판단 "+escape(old.signal)+" → "+escape(data.signal)+
+    "</p><details><summary>매매 구간 6단계 비교</summary>"+
+    table(["단계","지난주 (원)","이번 주 (원)","하단 / 상단 변화 (원)"],rows)+"</details>";
+}
+function readPin() {
+  try {
+    const pin = JSON.parse(localStorage.getItem(pinKey(current)));
+    return pin && Number.isFinite(pin.rate) && pin.rate > 0 && /^\d{4}-\d{2}-\d{2}$/.test(pin.date) ? pin : null;
+  } catch { return null; }
+}
+function renderStrategy(data) {
+  const pin = readPin();
+  const ranges = data.bands.map(band => {
+    const low = band.low_offset ?? band.low/data.rate-1;
+    const high = band.high_offset ?? band.high/data.rate-1;
+    return [bandName(band), signed(100*low)+"% ~ "+signed(100*high)+"%", band.weight+"%",
+      pin ? bandRange({low:pin.rate*(1+low),high:pin.rate*(1+high)}) : "—"];
+  });
+  id("strategy").innerHTML = "<h3>주간 참고 구간</h3><p>ECB 기준일 "+escape(latest.date)+"의 환율에 기존 단계별 비율을 적용합니다. "+
+    (stale ? "마지막 공개 자료의 참고 구간입니다. " : "")+"매수 비중은 신규 환전 예산, 매도 비중은 최초 매도 대상 잔액 기준입니다.</p>"+
+    table(["단계","하단 ~ 상단 (원)","단계 비중"], data.bands.map(band => [bandName(band),bandRange(band),band.weight+"%"]))+
+    '<div class="fixed"><h3>고정 매매 기준</h3><p>'+(pin ? "고정 기준환율 "+fmt(pin.rate)+"원 · ECB "+escape(pin.date) :
+      "고정 비율과 단계 비중입니다. 현재 기준환율을 이 브라우저에 고정하면 원화 구간을 함께 볼 수 있습니다.")+
+    '</p><div class="pin"><button id="pin" '+(stale ? "disabled" : "")+'>현재 환율을 고정</button>'+
+    (pin ? '<button id="unpin">고정 해제</button>' : '')+
+    '<output id="pin-status" role="status"></output></div>'+
+    table(["단계","기준환율 대비 고정 비율","단계 비중","고정 구간 (원)"],ranges)+"</div>";
+  id("pin").onclick = () => savePin({rate:data.rate,date:latest.date});
+  if (pin) id("unpin").onclick = () => savePin(null);
+}
+function savePin(pin) {
+  try {
+    if (pin) localStorage.setItem(pinKey(current),JSON.stringify(pin));
+    else localStorage.removeItem(pinKey(current));
+    renderStrategy(latest.currencies[current]);
+    id("pin").focus();
+  } catch { id("pin-status").textContent = "브라우저 저장소에 접근할 수 없습니다."; }
+}
+function renderMetrics(data) {
+  const vol = data.volatility ?? Math.log(data.forecast["1년"].high/data.rate);
+  id("metrics").innerHTML = table(["지표","값"],[
+    ...Object.entries(data.ma).map(([n,v]) => [n+"일 SMA",fmt(v)+"원"]),
+    ["RSI(14)",fmt(data.rsi)],["연율화 변동성",fmt(vol*100)+"%"],
+    ["20일 고시 저점 / 고점",fmt(data.support)+" / "+fmt(data.resistance)+"원"]])+
+    table(["기간","최저 (원)","최고 (원)","백분위"],Object.entries(data.history).map(([n,v]) =>
+      [n+"년",fmt(v.min),fmt(v.max),fmt(v.percentile)+"%"]));
+  id("scenarios").innerHTML = table(["기간","하단 (원)","상단 (원)"],Object.entries(data.forecast).map(([n,v]) =>
+    [n,fmt(v.low),fmt(v.high)]));
+}
+function renderHistory() {
+  if (!history) { id("history").textContent = "공개 이력 파일을 확인할 수 없습니다."; return; }
+  const weeks = new Map();
+  for (const item of history.slice().sort((a,b) => a.date.localeCompare(b.date))) weeks.set(weekStart(item.date).getTime(),item);
+  id("history").innerHTML = table(["ECB 기준일","환율 (원)","직전 주 대비","판단","1차 매수 (원)","1차 매도 (원)"],
+    [...weeks.entries()].reverse().map(([monday,item]) => {
+      const data = item.currencies[current], old = weeks.get(monday-7*day)?.currencies[current];
+      return [item.date,fmt(data.rate),old ? signed(100*(data.rate/old.rate-1))+"%" : "—",
+        old && old.signal !== data.signal ? old.signal+" → "+data.signal : data.signal,
+        bandRange(firstBand(data,"매수")),bandRange(firstBand(data,"매도"))];
+    }));
+}
+function startDate(date, months) {
+  const end = new Date(date), dayOfMonth = end.getUTCDate();
+  end.setUTCDate(1);
+  end.setUTCMonth(end.getUTCMonth()-months);
+  const last = new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth()+1,0)).getUTCDate();
+  end.setUTCDate(Math.min(dayOfMonth,last));
+  return end.toISOString().slice(0,10);
+}
+function renderChart() {
+  chartData = prices?.filter(row => row.date >= startDate(latest.date,Number(id("period").value))) ?? [];
+  id("chart-message").hidden = Boolean(chartData.length);
+  id("chart-message").textContent = "현재 기준일과 일치하는 차트 데이터를 확인할 수 없습니다.";
+  for (const key of ["chart","point","inspection"]) id(key).hidden = !chartData.length;
+  if (!chartData.length) return;
+  id("chart-title").textContent = current+" / KRW 환율 추세";
+  id("inspection").max = chartData.length-1;
+  selectPoint(chartData.length-1);
+}
+function selectPoint(index) {
+  const point = chartData[index];
+  if (!point) return;
+  id("inspection").value = index;
+  id("inspection").setAttribute("aria-valuetext",point.date+" "+fmt(point[current])+"원");
+  id("point").textContent = point.date+" · "+fmt(point[current])+"원";
+  drawChart(index);
+}
+function drawChart(selected) {
+  if (!chartData.length) return;
+  const canvas = id("chart"), width = canvas.clientWidth, height = canvas.clientHeight;
+  if (!width || !height) return;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width*ratio); canvas.height = Math.round(height*ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(ratio,ratio);
+  const values = chartData.map(row => row[current]);
+  const minimum = Math.min(...values), maximum = Math.max(...values);
+  const pad = Math.max((maximum-minimum)*0.06,0.01), low = minimum-pad, high = maximum+pad;
+  const left = 64, right = width-18, top = 24, bottom = height-34;
+  const begin = Date.parse(chartData[0].date), end = Date.parse(chartData.at(-1).date);
+  const x = row => left+(right-left)*(Date.parse(row.date)-begin)/Math.max(day,end-begin);
+  const y = value => bottom-(bottom-top)*(value-low)/(high-low);
+  chartGeometry = {x,left,right};
+  ctx.font = "11px system-ui";
+  ctx.fillStyle = "#526671"; ctx.fillText("원",15,13);
+  for (let i=0;i<=4;i++) {
+    const price = low+(high-low)*i/4;
+    ctx.strokeStyle = "#dce5e7";
+    ctx.beginPath(); ctx.moveTo(left,y(price)); ctx.lineTo(right,y(price)); ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillText(fmt(price),left-6,y(price)+4);
+  }
+  const ticks = width > 520 ? 5 : width > 350 ? 4 : 3;
+  for (let i=0;i<ticks;i++) {
+    const fraction = i/(ticks-1);
+    const tick = new Date(begin+(end-begin)*fraction).toISOString().slice(0,10);
+    ctx.textAlign = i === 0 ? "left" : i === ticks-1 ? "right" : "center";
+    ctx.fillText(tick,left+(right-left)*fraction,bottom+18);
+  }
+  ctx.strokeStyle = "#096b63"; ctx.lineWidth = 2;
+  ctx.beginPath();
+  chartData.forEach((row,i) => i ? ctx.lineTo(x(row),y(row[current])) : ctx.moveTo(x(row),y(row[current])));
+  ctx.stroke();
+  const active = chartData[selected], activeX = x(active), activeY = y(active[current]);
+  ctx.strokeStyle = "#86a5a8"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(activeX,top); ctx.lineTo(activeX,bottom); ctx.stroke();
+  ctx.fillStyle = "#096b63"; ctx.beginPath(); ctx.arc(activeX,activeY,4,0,Math.PI*2); ctx.fill();
+}
+function render() {
+  const data = latest.currencies[current];
+  renderCards(); renderChart(); renderDecision(data); renderComparison(data);
+  renderStrategy(data); renderMetrics(data); renderHistory();
+}
+async function init() {
+  const [head, log, series] = await Promise.allSettled(["latest","history","prices"].map(load));
+  if (head.status !== "fulfilled" || !validEntry(head.value) || !Number.isFinite(Date.parse(head.value.updated))) {
+    id("status").textContent = "최신 데이터 조회 실패";
+    warning("일시적인 조회 오류일 수 있습니다. 새로고침하거나 하단의 갱신 실행 기록을 확인해 주세요.");
+    return;
+  }
+  latest = head.value;
+  const now = Date.now();
+  stale = delayed(latest.updated,now) || now-Date.parse(latest.date)>10*day || Date.parse(latest.updated)>now+300000;
+  id("status").textContent = "ECB 기준일 "+latest.date+" · 데이터 갱신 "+kst.format(new Date(latest.updated))+" KST";
+  if (stale) warning("주간 갱신 지연이 감지됐습니다. 마지막으로 확인된 기준환율을 표시합니다.");
+  if (latest.quality) {
+    const {missing_sessions,invalid_sessions,duplicate_sessions} = latest.quality;
+    if (missing_sessions.length || invalid_sessions.length || duplicate_sessions.length) warning(
+      "최근 5년 원자료 점검 · 누락 "+missing_sessions.length+"일 · 유효하지 않은 날짜 "+invalid_sessions.length+
+      "일 · 동일 중복 제거 "+duplicate_sessions.length+"일");
+  }
+  history = log.status === "fulfilled" && Array.isArray(log.value) &&
+    log.value.every(validEntry) && log.value.at(-1)?.date === latest.date &&
+    log.value.at(-1)?.updated === latest.updated ? log.value : null;
+  prices = series.status === "fulfilled" && validPrices(series.value) ? series.value : null;
+  if (!latest.version) warning("기존 형식의 자료입니다. 지난주 비교는 V1.1 데이터 갱신 후 표시됩니다.");
+  id("dashboard").hidden = false;
+  render();
+}
+id("period").onchange = renderChart;
+id("inspection").oninput = event => selectPoint(Number(event.target.value));
+id("chart").onpointermove = event => {
+  if (!chartGeometry || !chartData.length) return;
+  const position = event.clientX-event.currentTarget.getBoundingClientRect().left;
+  const nearest = chartData.reduce((best,row,i) =>
+    Math.abs(chartGeometry.x(row)-position)<Math.abs(chartGeometry.x(chartData[best])-position) ? i : best,0);
+  selectPoint(nearest);
+};
+new ResizeObserver(() => drawChart(Number(id("inspection").value))).observe(id("chart"));
+init().catch(() => warning("데이터 표시 중 오류가 발생했습니다. 새로고침하거나 갱신 실행 기록을 확인해 주세요."));
+</script>
+</body>
+</html>
