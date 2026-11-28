@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="ECB 기준 USD, JPY, GBP 교차환율과 주간 분석">
-<title>글로벌 환율 대시보드 V1.1</title>
+<title>글로벌 환율 대시보드 V1.2</title>
 <style>
 :root{color-scheme:light;--ink:#102834;--muted:#526671;--line:#dce5e7;--paper:#fff;--accent:#096b63;--wash:#edf7f4}
 *{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:var(--ink);font:16px/1.55 system-ui,sans-serif}
@@ -21,10 +21,11 @@ button,select{font:inherit;cursor:pointer}select,.pin button{border:1px solid #8
 </style>
 </head>
 <body>
-<header><div class="wrap"><h1>글로벌 환율 대시보드</h1><p>ECB 기준환율 · 주간 분석 · V1.1</p></div></header>
+<header><div class="wrap"><h1>글로벌 환율 대시보드</h1><p>ECB 기준환율 · 주간 분석 · V1.2</p></div></header>
 <main class="wrap">
 <p id="status" class="status" role="status">데이터 확인 중…</p>
 <div id="warnings"></div>
+<p><a href="research.html">경제 일정 · 매매 구간 검증 · 갱신 상태</a></p>
 <nav id="cards" class="cards" aria-label="분석 통화 선택"></nav>
 <div id="dashboard" hidden>
 <section class="panel" aria-labelledby="chart-title">
@@ -302,7 +303,7 @@ async function init() {
     log.value.every(validEntry) && log.value.at(-1)?.date === latest.date &&
     log.value.at(-1)?.updated === latest.updated ? log.value : null;
   prices = series.status === "fulfilled" && validPrices(series.value) ? series.value : null;
-  if (!latest.version) warning("기존 형식의 자료입니다. 지난주 비교는 V1.1 데이터 갱신 후 표시됩니다.");
+  if (!latest.version) warning("기존 형식의 자료입니다. 지난주 비교는 데이터 갱신 후 표시됩니다.");
   id("dashboard").hidden = false;
   render();
 }
