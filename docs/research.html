@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>경제 일정 및 매매 구간 검증 | 글로벌 환율 V1.2</title>
+<style>
+:root{color-scheme:light;--ink:#102834;--muted:#526671;--line:#dce5e7;--accent:#096b63}*{box-sizing:border-box}
+body{margin:0;background:#f2f6f7;color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+.wrap{width:min(1040px,calc(100% - 32px));margin:auto}header{background:#102f3a;color:#fff;padding:28px 0}
+header a{color:#c7e7e3}h1{font-size:clamp(1.55rem,4vw,2.25rem);margin:.25em 0 0}h2{font-size:1.25rem;margin:0 0 .5em}p{margin:.5em 0;color:var(--muted)}
+main{padding:5px 0 36px}section{background:#fff;border:1px solid var(--line);border-radius:12px;padding:clamp(12px,3vw,24px);margin:16px 0}a{color:var(--accent)}
+.form{display:flex;flex-wrap:wrap;gap:10px 16px;margin:12px 0}.form label{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+input,select{font:inherit;color:inherit;background:#fff;border:1px solid #8eaaae;border-radius:6px;padding:4px 8px}input{width:6rem}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:.92rem;font-variant-numeric:tabular-nums}td,th{text-align:left;border-bottom:1px solid var(--line);padding:8px;white-space:nowrap}th{color:var(--muted)}
+summary{cursor:pointer;margin:10px 0}small{color:var(--muted)}:focus-visible{outline:3px solid #008e83;outline-offset:2px}
+</style>
+</head>
+<body>
+<header><div class="wrap"><a href="./">← 주간 환율 대시보드</a><h1>경제 일정 및 매매 구간 검증</h1></div></header>
+<main class="wrap">
+<section aria-labelledby="calendar-title">
+<h2 id="calendar-title">주요 경제 일정</h2>
+<p>한국시간 기준 · 공식 일정 확인일 2026-11-29 · 발표 일정은 기관 사정에 따라 변경될 수 있습니다.</p>
+<div id="calendar"></div>
+<details id="later"><summary>2주 이후 일정</summary><div id="later-events"></div></details>
+<p><a href="https://www.bok.or.kr/portal/main/contents.do?menuNo=200755">한국은행 통화정책 결정 자료</a></p>
+</section>
+<section aria-labelledby="test-title">
+<h2 id="test-title">매매 구간 과거 도달률</h2>
+<p>ECB 기준환율의 다음 주 일별 고시값으로 기존 분할매수·매도 가격의 도달 여부를 계산합니다.</p>
+<div class="form">
+<label>통화 <select id="code"><option>USD</option><option>JPY</option><option>GBP</option></select></label>
+<label>기간 <select id="weeks"><option value="52">최근 52주</option><option value="156" selected>최근 156주</option></select></label>
+<label>편도 환전 비용(%) <input id="cost" type="number" value="0" min="0" max="5" step="0.01" inputmode="decimal"></label>
+</div>
+<p id="sample" role="status">과거 환율을 불러오는 중…</p>
+<div id="results"></div>
+<details><summary>계산 방법과 해석</summary>
+<p>직전 주 마지막 고시환율에 각 단계의 기존 비율을 적용하고, 종료된 다음 달력 주의 고시값을 확인합니다. 다음 주의 첫 관측일부터 매수는 비용을 더한 값이 매수 구간 상단 이하일 때, 매도는 비용을 뺀 값이 매도 구간 하단 이상일 때 도달로 집계합니다.</p>
+<p>무비용·입력 비용의 도달 횟수를 나란히 표시합니다. 도달 시 비용 반영 개선폭은 직전 주 기준환율 대비 유리해진 비율의 평균입니다. 0%는 고시값 기준이며 비용 입력값은 비교 가정입니다. 각 단계는 독립 집계됩니다. 관망 신호, 장중 시세, 주문 체결, 포트폴리오 수익률은 계산 범위 밖입니다.</p>
+</details>
+</section>
+<section aria-labelledby="health-title">
+<h2 id="health-title">갱신과 배포 상태</h2>
+<p id="snapshot" role="status">공개 데이터 갱신 시각을 확인 중…</p>
+<p id="health" role="status">GitHub Actions 상태를 확인 중…</p>
+<p id="success"></p>
+<p><a href="https://github.com/osupsr/global-fx-dashboard/actions/workflows/weekly.yml">GitHub Actions 실행 기록</a> · 매주 월요일 09:07 KST</p>
+</section>
+</main>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const WEEK = 7*86400000;
+const KST = new Intl.DateTimeFormat("ko-KR", {timeZone:"Asia/Seoul",dateStyle:"medium",timeStyle:"short",hour12:false});
+const KST_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"});
+const BLS = "https://www.bls.gov/schedule/2026/12_sched_list.htm";
+const ACTIONS = "https://api.github.com/repos/osupsr/global-fx-dashboard/actions/workflows/weekly.yml/runs?branch=main&per_page=20";
+const events = [
+  ["2026-12-02", null, "한국 11월 소비자물가", "한국 공식 공표 일정", "https://www.kostat.go.kr/boardDownload.es?bid=5146&list_no=443886&seq=3"],
+  ["2026-12-04", "2026-12-04T08:30:00-05:00", "미국 11월 고용보고서", "미 노동통계국", BLS],
+  ["2026-12-10", "2026-12-09T14:00:00-05:00", "미국 FOMC 금리 결정", "연준", "https://www.federalreserve.gov/newsevents/2026-december.htm"],
+  ["2026-12-10", "2026-12-10T08:30:00-05:00", "미국 11월 소비자물가", "미 노동통계국", BLS],
+  ["2026-12-15", "2026-12-15T08:30:00-05:00", "미국 11월 생산자물가", "미 노동통계국", BLS],
+  ["2026-12-17", "2026-12-17T12:00:00+00:00", "영국 BOE 통화정책 발표", "영란은행", "https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/december-2026"],
+  ["2026-12-17", null, "유로존 ECB 통화정책 회의 둘째 날", "유럽중앙은행", "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html"],
+  ["2026-12-18", "2026-12-18T15:30:00+09:00", "일본 BOJ 금융정책 회의 둘째 날 · 총재 기자회견", "일본은행", "https://www.boj.or.jp/about/calendar/index.htm"],
+];
+const defaultBands = [
+  {side:"매수",step:1,low_offset:-0.03,high_offset:-0.01},
+  {side:"매수",step:2,low_offset:-0.07,high_offset:-0.04},
+  {side:"매수",step:3,low_offset:-0.12,high_offset:-0.08},
+  {side:"매도",step:1,low_offset:0.04,high_offset:0.06},
+  {side:"매도",step:2,low_offset:0.09,high_offset:0.12},
+  {side:"매도",step:3,low_offset:0.15,high_offset:0.20},
+];
+const fmt = percent => percent === null ? "—" : percent.toFixed(2)+"%";
+let dataset, snapshot;
+
+function dateKst(value) {
+  const parts = Object.fromEntries(KST_DAY.formatToParts(value).map(({type,value}) => [type,value]));
+  return parts.year+"-"+parts.month+"-"+parts.day;
+}
+function table(target, headings, rows) {
+  target.replaceChildren();
+  const scroll = document.createElement("div");
+  scroll.className = "scroll";
+  scroll.tabIndex = 0;
+  const grid = document.createElement("table");
+  const header = grid.createTHead().insertRow();
+  for (const heading of headings) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = heading;
+    header.append(cell);
+  }
+  const body = grid.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    for (const value of row) {
+      const cell = line.insertCell();
+      if (typeof value === "string") cell.textContent = value;
+      else cell.append(value);
+    }
+  }
+  scroll.append(grid);
+  target.append(scroll);
+}
+function showCalendar(now) {
+  const today = dateKst(now);
+  const cutoff = new Date(Date.parse(today)+2*WEEK).toISOString().slice(0,10);
+  const upcoming = events.filter(([date,time]) => date >= today && (!time || Date.parse(time) >= now));
+  function show(target, list) {
+    if (!list.length) {
+      byId(target).textContent = "현재 등록된 일정이 없습니다. 기관 공식 일정을 확인해 주세요.";
+      return;
+    }
+    table(byId(target),["일정 (KST)","발표·회의","공식 출처"], list.map(([date,time,title,agency,url]) => {
+      const link = document.createElement("a");
+      link.href = url; link.textContent = agency;
+      return [time ? KST.format(new Date(time)) : date+" · 시간 미표시",title,link];
+    }));
+  }
+  show("calendar", upcoming.filter(([date]) => date < cutoff));
+  show("later-events", upcoming.filter(([date]) => date >= cutoff));
+}
+
+function monday(date) {
+  const timestamp = Date.parse(date);
+  return timestamp - ((new Date(timestamp).getUTCDay()+6)%7)*86400000;
+}
+function buildWeekPairs(rows, code, nowDate, limit) {
+  const groups = new Map();
+  let preceding = "";
+  for (const row of rows) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date) || !Number.isFinite(Date.parse(row.date)) ||
+        row.date <= preceding || !Number.isFinite(row[code]) || row[code] <= 0) {
+      throw new Error("환율 파일의 날짜 또는 값 오류");
+    }
+    preceding = row.date;
+    const start = monday(row.date);
+    if (!groups.has(start)) groups.set(start,[]);
+    groups.get(start).push(row);
+  }
+  const pairs = [];
+  for (const [start, week] of groups) {
+    const prior = groups.get(start-WEEK);
+    if (prior && start < monday(nowDate)) pairs.push({base:prior.at(-1),week});
+  }
+  return pairs.slice(-limit);
+}
+function firstHit(pair, code, band, cost) {
+  const buys = band.side === "매수";
+  const reference = pair.base[code];
+  const threshold = reference*(1+(buys ? band.high_offset : band.low_offset));
+  for (const row of pair.week) {
+    const effective = row[code]*(1+(buys ? cost : -cost));
+    if (buys ? effective <= threshold+1e-9 : effective >= threshold-1e-9) {
+      return 100*(buys ? reference-effective : effective-reference)/reference;
+    }
+  }
+  return null;
+}
+function backtest(pairs, code, bands, cost) {
+  return bands.map(band => {
+    const gross = pairs.map(pair => firstHit(pair,code,band,0)).filter(value => value !== null);
+    const net = pairs.map(pair => firstHit(pair,code,band,cost)).filter(value => value !== null);
+    return {
+      name:band.side+" "+band.step+"차",gross:gross.length,net:net.length,
+      rate:pairs.length ? 100*net.length/pairs.length : null,
+      mean:net.length ? net.reduce((sum,value) => sum+value,0)/net.length : null,
+    };
+  });
+}
+function render() {
+  if (!dataset) return;
+  const cost = byId("cost").valueAsNumber;
+  const result = byId("results");
+  result.replaceChildren();
+  if (!Number.isFinite(cost) || cost < 0 || cost > 5) {
+    byId("sample").textContent = "편도 환전 비용은 0~5% 사이에서 입력해 주세요.";
+    return;
+  }
+  const code = byId("code").value;
+  const pairs = buildWeekPairs(dataset,code,dateKst(new Date()),Number(byId("weeks").value));
+  const unit = code === "JPY" ? "JPY 100엔" : code + " 1단위";
+  if (!pairs.length) {
+    byId("sample").textContent = "비교 가능한 완료 주간이 없습니다.";
+    return;
+  }
+  const first = pairs[0].week[0].date, last = pairs.at(-1).week.at(-1).date;
+  byId("sample").textContent = unit+" · "+first+" ~ "+last+" · "+pairs.length+"주 · 편도 비용 "+cost+"%";
+  const candidate = snapshot?.currencies?.[code]?.bands;
+  const bands = candidate?.length === 6 && candidate.every(band => Number.isFinite(band.low_offset) &&
+    Number.isFinite(band.high_offset)) ? candidate : defaultBands;
+  const rows = backtest(pairs,code,bands,cost/100);
+  table(result,["구간","무비용 도달","비용 반영 도달","비용 반영 도달률","도달 시 평균 개선폭"],
+    rows.map(row => [row.name,String(row.gross)+"회",String(row.net)+"회",fmt(row.rate),fmt(row.mean)]));
+}
+async function json(url) {
+  const response = await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(9000)});
+  if (!response.ok) throw new Error("HTTP "+response.status);
+  return response.json();
+}
+function describeRun(run) {
+  if (run.status !== "completed") return ["queued","waiting","requested","pending"].includes(run.status) ? "대기 중" : "실행 중";
+  return {success:"성공",failure:"실패",cancelled:"취소",timed_out:"시간 초과",skipped:"건너뜀"}[run.conclusion] || "완료 ("+run.conclusion+")";
+}
+async function runHealth() {
+  const health = byId("health");
+  try {
+    const runs = (await json(ACTIONS)).workflow_runs;
+    if (!runs?.length) throw new Error("기록 없음");
+    const run = runs[0];
+    const when = run.run_started_at || run.created_at;
+    health.textContent = "최근 실행 #"+run.run_number+" · "+describeRun(run)+" · "+KST.format(new Date(when))+" KST";
+    const last = runs.find(item => item.conclusion === "success");
+    byId("success").textContent = last ?
+      "최근 성공 실행 #"+last.run_number+" · "+KST.format(new Date(last.updated_at))+" KST" :
+      "최근 20건에서 성공 이력을 찾지 못했습니다.";
+    if (["failure","timed_out"].includes(run.conclusion) && Number.isSafeInteger(run.id)) {
+      try {
+        const {jobs} = await json("https://api.github.com/repos/osupsr/global-fx-dashboard/actions/runs/"+run.id+"/jobs");
+        const failed = jobs.find(job => ["failure","timed_out"].includes(job.conclusion));
+        const step = failed?.steps.find(item => ["failure","timed_out"].includes(item.conclusion));
+        if (failed) health.append(" · 오류 단계 "+[failed.name,step?.name].filter(Boolean).join(" / "));
+      } catch { health.append(" · 상세 단계는 실행 기록에서 확인할 수 있습니다."); }
+    }
+  } catch { health.textContent = "GitHub 실행 상태를 조회할 수 없습니다. 아래 실행 기록 링크에서 확인해 주세요."; }
+}
+async function start() {
+  showCalendar(new Date());
+  const health = runHealth();
+  const [quote, history] = await Promise.allSettled([json("latest.json"),json("prices.json")]);
+  if (quote.status === "fulfilled") {
+    snapshot = quote.value;
+    if (Number.isFinite(Date.parse(snapshot.updated))) byId("snapshot").textContent =
+      "공개 데이터 · ECB "+snapshot.date+" · "+KST.format(new Date(snapshot.updated))+" KST 갱신";
+    else byId("snapshot").textContent = "공개 데이터의 갱신 시각을 확인할 수 없습니다.";
+  } else byId("snapshot").textContent = "공개 데이터의 갱신 시각을 확인할 수 없습니다.";
+  if (history.status === "fulfilled" && Array.isArray(history.value) &&
+      (!snapshot || history.value.at(-1)?.date === snapshot.date)) {
+    dataset = history.value;
+    render();
+  } else byId("sample").textContent = "과거 환율을 가져오지 못했습니다. 잠시 뒤 새로고침해 주세요.";
+  await health;
+}
+for (const control of ["code","weeks","cost"]) byId(control).addEventListener("input",render);
+start().catch(() => { byId("sample").textContent = "과거 환율 자료를 확인하지 못했습니다."; });
+</script>
+</body>
+</html>
